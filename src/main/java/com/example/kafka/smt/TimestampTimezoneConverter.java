@@ -293,18 +293,46 @@ public abstract class TimestampTimezoneConverter<R extends ConnectRecord<R>> imp
             return null;
         }
 
-        if (outputFormatCode != FORMAT_STRING) {
-            return originalSchema;
-        }
-
-        return schemaCache.computeIfAbsent(originalSchema, this::createStringSchemaForTimestampFields);
+        // Always check if schema needs update (for any output format)
+        return schemaCache.computeIfAbsent(originalSchema, this::createUpdatedSchema);
     }
 
     /**
-     * Performance: Use cached timestamp fields instead of recalculating.
+     * Create updated schema based on output format.
+     * - STRING: Convert timestamp fields to STRING
+     * - TIMESTAMP: Convert STRING/INT64 timestamp fields to Timestamp logical type
+     * - EPOCH_MILLIS: Convert to INT64
      */
-    private Schema createStringSchemaForTimestampFields(Schema originalSchema) {
+    private Schema createUpdatedSchema(Schema originalSchema) {
         Set<String> fieldsToConvert = getTimestampFieldsForSchema(originalSchema);
+
+        // Check if any field needs schema update
+        boolean needsSchemaUpdate = false;
+        for (Field field : originalSchema.fields()) {
+            if (fieldsToConvert.contains(field.name())) {
+                Schema fieldSchema = field.schema();
+                String logicalName = fieldSchema.name();
+
+                // If field is already the target type, skip
+                if (outputFormatCode == FORMAT_TIMESTAMP && Timestamp.LOGICAL_NAME.equals(logicalName)) {
+                    continue;
+                }
+                if (outputFormatCode == FORMAT_STRING && fieldSchema.type() == Schema.Type.STRING
+                        && logicalName == null) {
+                    continue;
+                }
+                if (outputFormatCode == FORMAT_EPOCH_MILLIS && fieldSchema.type() == Schema.Type.INT64
+                        && logicalName == null) {
+                    continue;
+                }
+                needsSchemaUpdate = true;
+                break;
+            }
+        }
+
+        if (!needsSchemaUpdate) {
+            return originalSchema;
+        }
 
         SchemaBuilder builder = SchemaBuilder.struct().name(originalSchema.name());
         if (originalSchema.isOptional()) {
@@ -312,11 +340,8 @@ public abstract class TimestampTimezoneConverter<R extends ConnectRecord<R>> imp
         }
 
         for (Field field : originalSchema.fields()) {
-            // Performance: O(1) HashSet lookup instead of method call
             if (fieldsToConvert.contains(field.name())) {
-                Schema newFieldSchema = field.schema().isOptional()
-                        ? Schema.OPTIONAL_STRING_SCHEMA
-                        : Schema.STRING_SCHEMA;
+                Schema newFieldSchema = getTargetFieldSchema(field.schema().isOptional());
                 builder.field(field.name(), newFieldSchema);
             } else {
                 builder.field(field.name(), field.schema());
@@ -324,6 +349,21 @@ public abstract class TimestampTimezoneConverter<R extends ConnectRecord<R>> imp
         }
 
         return builder.build();
+    }
+
+    /**
+     * Get target schema type based on output format.
+     */
+    private Schema getTargetFieldSchema(boolean isOptional) {
+        switch (outputFormatCode) {
+            case FORMAT_STRING:
+                return isOptional ? Schema.OPTIONAL_STRING_SCHEMA : Schema.STRING_SCHEMA;
+            case FORMAT_EPOCH_MILLIS:
+                return isOptional ? Schema.OPTIONAL_INT64_SCHEMA : Schema.INT64_SCHEMA;
+            case FORMAT_TIMESTAMP:
+            default:
+                return isOptional ? Timestamp.builder().optional().build() : Timestamp.SCHEMA;
+        }
     }
 
     /**

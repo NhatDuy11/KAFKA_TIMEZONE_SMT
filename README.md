@@ -1,150 +1,212 @@
-# Kafka SMT Timezone Converter
+# Kafka Connect SMT - Timezone Converter
 
-Kafka Connect SMT (Single Message Transform) để chuyển đổi các cột timestamp từ **UTC sang UTC+7 (Asia/Ho_Chi_Minh)**.
+[![Java](https://img.shields.io/badge/Java-11+-orange.svg)](https://openjdk.java.net/)
+[![Kafka](https://img.shields.io/badge/Kafka-3.6.0-blue.svg)](https://kafka.apache.org/)
+[![License](https://img.shields.io/badge/License-Apache%202.0-green.svg)](LICENSE)
 
-## Tính năng
+A high-performance Kafka Connect Single Message Transform (SMT) for converting timestamp columns from UTC to any target timezone (default: `Asia/Ho_Chi_Minh` UTC+7).
 
-- ✅ Chuyển đổi timestamp từ UTC sang bất kỳ timezone nào (mặc định: Asia/Ho_Chi_Minh - UTC+7)
-- ✅ Hỗ trợ nhiều kiểu dữ liệu timestamp:
-  - `java.util.Date`
-  - `Long` (epoch milliseconds)
-  - `Integer` (epoch seconds)
-  - `String` (ISO-8601 format)
-- ✅ Hỗ trợ cả schema-based (Avro, JSON Schema) và schemaless data
-- ✅ Cấu hình danh sách các cột cần chuyển đổi
-- ✅ Hỗ trợ nhiều định dạng output: TIMESTAMP, STRING, EPOCH_MILLIS
+## 🚀 Features
 
-## Cài đặt
+- **Automatic timestamp detection** - Automatically detects timestamp/date/time columns based on schema logical types
+- **Multiple input formats** - Supports `java.util.Date`, `Long` (epoch millis), `Integer` (epoch seconds), `String` (epoch or ISO-8601)
+- **Multiple output formats** - `TIMESTAMP`, `STRING` (ISO-8601), `EPOCH_MILLIS`
+- **Schema conversion** - Automatically converts schema types (e.g., STRING → TIMESTAMP)
+- **DST-safe** - Calculates timezone offset dynamically for each timestamp
+- **High performance** - Schema caching, field detection caching, early return optimization
+- **Both Key and Value transforms** - Supports transforming both record keys and values
 
-### Build JAR
+## 📦 Installation
 
-```bash
-mvn clean package
-```
-
-### Deploy
-
-Copy file JAR từ `target/kafka-smt-timezone-converter-1.0.0.jar` vào thư mục plugins của Kafka Connect:
+### Build from source
 
 ```bash
-cp target/kafka-smt-timezone-converter-1.0.0.jar /path/to/kafka-connect/plugins/
+git clone https://github.com/NhatDuy11/KAFKA_TIMEZONE_SMT.git
+cd KAFKA_TIMEZONE_SMT
+mvn clean package -DskipTests
 ```
 
-## Cấu hình
+### Deploy to Kafka Connect
 
-### Các tham số
+```bash
+# Copy JAR to Kafka Connect plugins directory
+cp target/kafka-smt-timezone-converter-1.1.0.jar /usr/share/java/kafka/
 
-| Tham số | Mô tả | Bắt buộc | Mặc định |
-|---------|-------|----------|----------|
-| `timestamp.fields` | Danh sách các cột timestamp, phân cách bởi dấu phẩy | Có | - |
-| `target.timezone` | Timezone đích | Không | `Asia/Ho_Chi_Minh` |
-| `output.format` | Định dạng output: `TIMESTAMP`, `STRING`, `EPOCH_MILLIS` | Không | `TIMESTAMP` |
+# For Strimzi/Kubernetes
+cp target/kafka-smt-timezone-converter-1.1.0.jar /opt/kafka/libs/
+```
 
-### Ví dụ cấu hình Connector
+## ⚙️ Configuration
 
-#### Source Connector với Debezium
+### Configuration Properties
+
+| Property | Type | Default | Description |
+|----------|------|---------|-------------|
+| `timestamp.fields` | String | `""` | Comma-separated list of timestamp fields to convert. Leave empty for auto-detection. |
+| `target.timezone` | String | `Asia/Ho_Chi_Minh` | Target timezone (IANA timezone ID) |
+| `output.format` | String | `STRING` | Output format: `TIMESTAMP`, `STRING`, `EPOCH_MILLIS` |
+| `auto.detect` | Boolean | `true` | Auto-detect timestamp columns when `timestamp.fields` is empty |
+
+### Output Formats
+
+| Format | Output Type | Example | Use Case |
+|--------|-------------|---------|----------|
+| `TIMESTAMP` | `java.util.Date` | Date object with shifted epoch | JDBC Sink, databases |
+| `STRING` | `String` | `"2024-01-15T15:30:00+07:00"` | Elasticsearch, readable logs |
+| `EPOCH_MILLIS` | `Long` | `1705332600000` | Downstream processing |
+
+## 📝 Usage Examples
+
+### Basic Configuration
+
+```properties
+transforms=timezone
+transforms.timezone.type=com.example.kafka.smt.TimestampTimezoneConverter$Value
+transforms.timezone.target.timezone=Asia/Ho_Chi_Minh
+```
+
+### Convert Specific Fields
+
+```properties
+transforms=timezone
+transforms.timezone.type=com.example.kafka.smt.TimestampTimezoneConverter$Value
+transforms.timezone.target.timezone=Asia/Ho_Chi_Minh
+transforms.timezone.timestamp.fields=created_at,updated_at,op_ts,current_ts
+transforms.timezone.output.format=TIMESTAMP
+```
+
+### JSON Connector Configuration
 
 ```json
 {
-  "name": "mysql-source-connector",
-  "config": {
-    "connector.class": "io.debezium.connector.mysql.MySqlConnector",
-    "database.hostname": "localhost",
-    "database.port": "3306",
-    "database.user": "debezium",
-    "database.password": "dbz",
-    "database.server.id": "184054",
-    "database.server.name": "dbserver1",
-    "database.include.list": "inventory",
-    "database.history.kafka.bootstrap.servers": "kafka:9092",
-    "database.history.kafka.topic": "schema-changes.inventory",
-    
-    "transforms": "convertTimezone",
-    "transforms.convertTimezone.type": "com.example.kafka.smt.TimestampTimezoneConverter$Value",
-    "transforms.convertTimezone.timestamp.fields": "created_at,updated_at,event_time",
-    "transforms.convertTimezone.target.timezone": "Asia/Ho_Chi_Minh",
-    "transforms.convertTimezone.output.format": "TIMESTAMP"
-  }
-}
-```
-
-#### Sink Connector (JDBC Sink)
-
-```json
-{
-  "name": "jdbc-sink-connector",
+  "name": "my-sink-connector",
   "config": {
     "connector.class": "io.confluent.connect.jdbc.JdbcSinkConnector",
-    "connection.url": "jdbc:postgresql://localhost:5432/mydb",
-    "connection.user": "postgres",
-    "connection.password": "postgres",
     "topics": "my-topic",
-    "auto.create": "true",
     
-    "transforms": "convertTimezone",
-    "transforms.convertTimezone.type": "com.example.kafka.smt.TimestampTimezoneConverter$Value",
-    "transforms.convertTimezone.timestamp.fields": "created_at,updated_at,modified_time",
-    "transforms.convertTimezone.target.timezone": "Asia/Ho_Chi_Minh"
+    "transforms": "timezone",
+    "transforms.timezone.type": "com.example.kafka.smt.TimestampTimezoneConverter$Value",
+    "transforms.timezone.target.timezone": "Asia/Ho_Chi_Minh",
+    "transforms.timezone.timestamp.fields": "op_ts,current_ts",
+    "transforms.timezone.output.format": "TIMESTAMP"
   }
 }
 ```
 
-#### Với output dạng String (ISO-8601)
+### Chaining with InsertField SMT
 
 ```json
 {
-  "transforms": "convertTimezone",
-  "transforms.convertTimezone.type": "com.example.kafka.smt.TimestampTimezoneConverter$Value",
-  "transforms.convertTimezone.timestamp.fields": "created_at,updated_at",
-  "transforms.convertTimezone.target.timezone": "Asia/Ho_Chi_Minh",
-  "transforms.convertTimezone.output.format": "STRING"
+  "transforms": "insertTimestamp,timezone",
+  
+  "transforms.insertTimestamp.type": "org.apache.kafka.connect.transforms.InsertField$Value",
+  "transforms.insertTimestamp.timestamp.field": "K_TIME",
+  
+  "transforms.timezone.type": "com.example.kafka.smt.TimestampTimezoneConverter$Value",
+  "transforms.timezone.target.timezone": "Asia/Ho_Chi_Minh",
+  "transforms.timezone.timestamp.fields": "K_TIME,op_ts,current_ts",
+  "transforms.timezone.output.format": "TIMESTAMP"
 }
 ```
 
-Output sẽ có dạng: `2024-01-15T15:30:45+07:00`
+## 🔄 Data Flow
 
-## Ví dụ hoạt động
-
-### Input (UTC)
-
-```json
-{
-  "id": 1,
-  "name": "John Doe",
-  "created_at": "2024-01-15T08:30:45Z",
-  "updated_at": 1705308645000
-}
+```
+INPUT RECORD
+┌─────────────────────────────────────────────────────┐
+│ Schema: current_ts = STRING                         │
+│ Value:  current_ts = "1765870537000" (epoch string) │
+└─────────────────────────────────────────────────────┘
+                          │
+                          ▼ SMT Transform
+┌─────────────────────────────────────────────────────┐
+│ 1. Parse: "1765870537000" → 1765870537000L          │
+│ 2. Add offset: epoch + 25200000ms (UTC+7)           │
+│ 3. Convert: new Date(shifted_epoch)                 │
+│ 4. Update schema: STRING → TIMESTAMP                │
+└─────────────────────────────────────────────────────┘
+                          │
+                          ▼
+OUTPUT RECORD
+┌─────────────────────────────────────────────────────┐
+│ Schema: current_ts = TIMESTAMP ✅                   │
+│ Value:  current_ts = Date(1765895737000) ✅         │
+└─────────────────────────────────────────────────────┘
 ```
 
-### Output (UTC+7 Asia/Ho_Chi_Minh)
+## 🏗️ Architecture
 
-```json
-{
-  "id": 1,
-  "name": "John Doe",
-  "created_at": "2024-01-15T15:30:45+07:00",
-  "updated_at": "2024-01-15T15:30:45+07:00"
-}
+### Supported Input Types
+
+| Input Type | Example | Handling |
+|------------|---------|----------|
+| `java.util.Date` | Kafka Timestamp logical type | Direct `getTime()` |
+| `Long` | `1705307400000` | Treated as epoch milliseconds |
+| `Integer` | `1705307400` | Treated as epoch seconds (×1000) |
+| `String` (epoch) | `"1705307400000"` | Parsed with `Long.parseLong()` |
+| `String` (ISO-8601) | `"2024-01-15T08:30:00Z"` | Parsed with `Instant.parse()` |
+
+### Performance Optimizations
+
+1. **Schema Caching** - `ConcurrentHashMap<Schema, Schema>` prevents schema rebuilding
+2. **Field Detection Caching** - Timestamp fields detected once per unique schema
+3. **Early Return** - Skip records with no timestamp fields to convert
+4. **Primitive Comparisons** - Use `int` instead of `String` for format comparison
+5. **String Parsing Optimization** - Check first char before attempting `Long.parseLong()`
+
+### Class Diagram
+
+```
+TimestampTimezoneConverter<R> (abstract)
+├── TimestampTimezoneConverter.Value<R>  // For record values
+└── TimestampTimezoneConverter.Key<R>    // For record keys
 ```
 
-## Transform cho Key
+## 🧪 Testing
 
-Nếu muốn transform timestamp trong record key thay vì value, sử dụng class `Key`:
+```bash
+# Run all tests
+mvn test
 
-```json
-{
-  "transforms.convertTimezone.type": "com.example.kafka.smt.TimestampTimezoneConverter$Key"
-}
+# Run specific test
+mvn test -Dtest=TimestampTimezoneConverterTest
 ```
 
-## Logging
+## 📋 Requirements
 
-SMT sử dụng SLF4J để logging. Các log levels:
-- `DEBUG`: Chi tiết từng field được chuyển đổi
-- `INFO`: Thông tin cấu hình
-- `WARN`: Các giá trị không thể parse
-- `ERROR`: Lỗi trong quá trình chuyển đổi
+- Java 11+
+- Apache Kafka 3.x
+- Kafka Connect Runtime
 
-## License
+## 🐛 Troubleshooting
 
-MIT License
+### Error: Invalid Java object for schema with type STRING
+
+**Cause:** Input field has STRING schema but output format is TIMESTAMP.
+
+**Solution:** Use version 1.1.0+ which automatically converts schema types.
+
+### Timestamps showing wrong time
+
+**Cause:** Downstream system timezone mismatch.
+
+**Solution:** 
+- For systems that can't set timezone (e.g., Dremio), use `output.format=TIMESTAMP` - the SMT shifts epoch so UTC display shows local time
+- For systems with timezone support, use `output.format=STRING` for explicit timezone in output
+
+## 📄 License
+
+Apache License 2.0
+
+## 🤝 Contributing
+
+1. Fork the repository
+2. Create your feature branch (`git checkout -b feature/amazing-feature`)
+3. Commit your changes (`git commit -m 'Add some amazing feature'`)
+4. Push to the branch (`git push origin feature/amazing-feature`)
+5. Open a Pull Request
+
+## 📞 Contact
+
+- GitHub: [@NhatDuy11](https://github.com/NhatDuy11)
+- Repository: [KAFKA_TIMEZONE_SMT](https://github.com/NhatDuy11/KAFKA_TIMEZONE_SMT)
